@@ -35,7 +35,7 @@ const RULE_SARIF_DOCS: Record<string, { level: "error" | "warning"; full: string
   },
   AF002: {
     level: "error",
-    full: "Free-form agent output is interpolated into shell execution (run: steps), turning model text into executable commands. Validate structured output and map allowlisted commands.",
+    full: "Free-form agent output reaches shell execution (run: steps). Direct `${{ ... }}` interpolation is critical, even inside quotes. Env:-bound or file-mediated handoffs without direct interpolation are high: they avoid direct template expansion, but untrusted model output can still steer shell logic and downstream commands. Validate structured output and map allowlisted commands.",
   },
   AF003: {
     level: "error",
