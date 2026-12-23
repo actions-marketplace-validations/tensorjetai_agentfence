@@ -178,6 +178,49 @@ jobs:
     }
   });
 
+  it("scans an explicit directory outside the current working directory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentfence-external-root-"));
+    const cwd = await mkdtemp(join(tmpdir(), "agentfence-other-cwd-"));
+    try {
+      await mkdir(join(root, ".github/workflows"), { recursive: true });
+      await writeFile(join(root, ".github/workflows/run.yml"), vulnerableWorkflow);
+      const result = await runCli(["--format", "json", root], cwd);
+      const report = JSON.parse(result.output);
+      expect(result.exitCode, result.output).toBe(1);
+      expect(report.diagnostics).toEqual([]);
+      expect(new Set(report.findings.map((finding: { path: string }) => finding.path))).toEqual(
+        new Set([".github/workflows/run.yml"]),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps symlink escapes outside an explicit external root contained", async () => {
+    const root = await mkdtemp(join(tmpdir(), "agentfence-external-symlink-root-"));
+    const cwd = await mkdtemp(join(tmpdir(), "agentfence-external-symlink-cwd-"));
+    const outside = await mkdtemp(join(tmpdir(), "agentfence-external-symlink-outside-"));
+    try {
+      await mkdir(join(outside, "workflows"), { recursive: true });
+      await writeFile(join(outside, "workflows/secret.yml"), vulnerableWorkflow);
+      await symlink(outside, join(root, ".github"), "dir");
+      const result = await runCli(["--format", "json", root], cwd);
+      const report = JSON.parse(result.output);
+      expect(result.exitCode).toBe(2);
+      expect(report.findings).toEqual([]);
+      expect(
+        report.diagnostics.some(
+          (diagnostic: { code: string }) => diagnostic.code === "outside-repository",
+        ),
+      ).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+      await rm(cwd, { recursive: true, force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it("loads repository policy and treats invalid policy as incomplete", async () => {
     const root = await mkdtemp(join(tmpdir(), "agentfence-policy-"));
     try {
