@@ -128,20 +128,24 @@ export function evaluateRules(
     }
     for (const shell of job.steps.filter((step) => step.kind === "shell")) {
       const path = agentOutputShellPath(workflow, job, shell);
-      if (path)
-        findings.push(
-          makeFinding(
-            "AF002",
-            "critical",
-            workflow,
-            shell,
-            occurrences.get(shell)!,
-            path.source,
-            path.sink,
-            privilege,
-            path.trace,
-          ),
+      if (path) {
+        const finding = makeFinding(
+          "AF002",
+          path.channel === "direct" ? "critical" : "high",
+          workflow,
+          shell,
+          occurrences.get(shell)!,
+          path.source,
+          path.sink,
+          privilege,
+          path.trace,
         );
+        findings.push({
+          ...finding,
+          explanation:
+            path.channel === "direct" ? af002DirectExplanation : af002IndirectExplanation,
+        });
+      }
     }
     // AF003 needs a job whose privileges come from the base context, so the privileged-trigger
     // and trust-gate halves are computed once for the whole job rather than per checkout.
@@ -394,9 +398,15 @@ function makeFinding(
   };
 }
 
+const af002DirectExplanation =
+  "Direct expression interpolation of free-form agent output in `run:` can cause shell injection, even when quoted, because GitHub expands `${{ ... }}` before bash runs.";
+const af002IndirectExplanation =
+  "Agent output reaches `run:` only through an env:-bound or file-mediated handoff, with no direct `${{ ... }}` interpolation. This avoids direct template expansion, but untrusted model output can still steer shell logic and downstream commands.";
+
 const explanations: Record<RuleId, string> = {
   AF001: "Attacker-controlled data can influence an agent with privileged capabilities.",
-  AF002: "Free-form agent output can become executable shell input.",
+  AF002:
+    "Free-form agent output can become executable shell input; direct interpolation is critical, while env:-bound or file-mediated handoffs are high.",
   AF003: "Contributor-controlled repository content enters a privileged job.",
   AF004: "A public event can start a privileged agent without a static trust gate.",
   AF005: "Agent job receives broader GitHub permissions than least privilege requires.",

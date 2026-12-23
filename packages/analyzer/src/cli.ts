@@ -15,7 +15,7 @@ const MAX_INPUT_BYTES = 1_000_000;
 const MAX_REPOSITORY_BYTES = 10_000_000;
 const MAX_PREPARED_WORKFLOWS = 2_000;
 const POLICY_PATH = ".agentfence.yml";
-const SCANNER_VERSION = "0.2.1";
+const SCANNER_VERSION = "0.2.2";
 const RULES_PAGE_URL = "https://agentfence.tensorjetai.com/rules/";
 
 /** Printed by the binary when invoked with no arguments, instead of scanning. */
@@ -35,7 +35,7 @@ const RULE_SARIF_DOCS: Record<string, { level: "error" | "warning"; full: string
   },
   AF002: {
     level: "error",
-    full: "Free-form agent output is interpolated into shell execution (run: steps), turning model text into executable commands. Validate structured output and map allowlisted commands.",
+    full: "Free-form agent output reaches shell execution (run: steps). Direct `${{ ... }}` interpolation is critical, even inside quotes. Env:-bound or file-mediated handoffs without direct interpolation are high: they avoid direct template expansion, but untrusted model output can still steer shell logic and downstream commands. Validate structured output and map allowlisted commands.",
   },
   AF003: {
     level: "error",
@@ -158,7 +158,28 @@ export async function analyzeLocalPaths(
   paths: readonly string[],
   cwd = process.cwd(),
 ): Promise<LocalScanReport> {
-  const root = await realpath(resolve(cwd)).catch(() => resolve(cwd));
+  const cwdRoot = await realpath(resolve(cwd)).catch(() => resolve(cwd));
+  let root = cwdRoot;
+  const targetPaths = paths.length ? [...new Set(paths)] : ["."];
+  const requested = [...targetPaths];
+  if (paths.length === 1) {
+    const candidate = resolve(cwdRoot, paths[0]!);
+    if (!isWithin(cwdRoot, candidate)) {
+      try {
+        const info = await lstat(candidate);
+        if (info.isDirectory()) {
+          const candidateReal = await realpath(candidate);
+          if (!isWithin(cwdRoot, candidateReal)) {
+            // An explicit external directory is the requested scan root.
+            root = candidateReal;
+            requested[0] = ".";
+          }
+        }
+      } catch {
+        // Preserve the normal diagnostics for unreadable or escaping inputs.
+      }
+    }
+  }
   const rootReal = root;
   const diagnostics: Diagnostic[] = [];
   let policy;
@@ -201,7 +222,6 @@ export async function analyzeLocalPaths(
     }
   }
 
-  const requested = paths.length ? [...new Set(paths)] : ["."];
   const workflowPaths = new Set<string>();
   for (const input of requested) {
     const absolute = resolve(root, input);
@@ -418,7 +438,7 @@ export async function analyzeLocalPaths(
     completeness: diagnostics.length ? "partial" : "complete",
     blockingSeverity: policy?.blockingSeverity ?? "low",
     inputs: {
-      targetPaths: requested,
+      targetPaths,
       policy: {
         path: POLICY_PATH,
         present: policyDigest !== undefined,
