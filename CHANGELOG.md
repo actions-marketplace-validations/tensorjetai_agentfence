@@ -2,6 +2,25 @@
 
 All notable changes to AgentFence are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-23
+
+### Changed
+
+- Split `AF002` severity and explanation between direct `${{ ... }}` interpolation in `run:`
+  (`critical`, even when quoted) and `env:`-bound / file-mediated model outputs (`high`, avoids
+  direct template expansion while untrusted model output still steers shell logic). Rule ID `AF002`
+  and finding fingerprints remain unchanged for SARIF/baseline/policy compatibility. Updated `AF002`
+  SARIF documentation accordingly.
+- Verified offline across 480 public GitHub repos: `AF002` splits cleanly into 48 `critical`
+  direct-interpolation findings (23 repos) and 122 `high` env/file-mediated findings (81 repos).
+
+### Fixed
+
+- Scanning an explicit single directory argument outside `process.cwd()` (e.g.
+  `agentfence-cli /path/to/repo`) now treats that directory as the scan root (via `lstat` +
+  `isDirectory()` and `realpath`) instead of failing with `outside-repository` (exit 2). Symlink and
+  path-traversal escapes outside the resolved root remain rejected.
+
 ## [0.2.1] - 2026-12-10
 
 ### Fixed
