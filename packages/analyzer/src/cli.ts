@@ -158,7 +158,28 @@ export async function analyzeLocalPaths(
   paths: readonly string[],
   cwd = process.cwd(),
 ): Promise<LocalScanReport> {
-  const root = await realpath(resolve(cwd)).catch(() => resolve(cwd));
+  const cwdRoot = await realpath(resolve(cwd)).catch(() => resolve(cwd));
+  let root = cwdRoot;
+  const targetPaths = paths.length ? [...new Set(paths)] : ["."];
+  const requested = [...targetPaths];
+  if (paths.length === 1) {
+    const candidate = resolve(cwdRoot, paths[0]!);
+    if (!isWithin(cwdRoot, candidate)) {
+      try {
+        const info = await lstat(candidate);
+        if (info.isDirectory()) {
+          const candidateReal = await realpath(candidate);
+          if (!isWithin(cwdRoot, candidateReal)) {
+            // An explicit external directory is the requested scan root.
+            root = candidateReal;
+            requested[0] = ".";
+          }
+        }
+      } catch {
+        // Preserve the normal diagnostics for unreadable or escaping inputs.
+      }
+    }
+  }
   const rootReal = root;
   const diagnostics: Diagnostic[] = [];
   let policy;
@@ -201,7 +222,6 @@ export async function analyzeLocalPaths(
     }
   }
 
-  const requested = paths.length ? [...new Set(paths)] : ["."];
   const workflowPaths = new Set<string>();
   for (const input of requested) {
     const absolute = resolve(root, input);
@@ -418,7 +438,7 @@ export async function analyzeLocalPaths(
     completeness: diagnostics.length ? "partial" : "complete",
     blockingSeverity: policy?.blockingSeverity ?? "low",
     inputs: {
-      targetPaths: requested,
+      targetPaths,
       policy: {
         path: POLICY_PATH,
         present: policyDigest !== undefined,
