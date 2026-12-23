@@ -16,6 +16,13 @@ export interface TaintPath {
   trace: TracePoint[];
 }
 
+export type ShellOutputChannel = "direct" | "indirect";
+
+export interface AgentOutputShellPath extends TaintPath {
+  /** Whether the sink uses GitHub template interpolation or only a shell/file handoff. */
+  channel: ShellOutputChannel;
+}
+
 export function promptTaintPaths(
   workflow: WorkflowIR,
   job: WorkflowJob,
@@ -106,18 +113,24 @@ export function agentOutputShellPath(
   workflow: WorkflowIR,
   job: WorkflowJob,
   shell: WorkflowStep,
-): TaintPath | undefined {
+): AgentOutputShellPath | undefined {
   const candidates = [
-    ...expressionReferences(shell, "run", shell.run ?? "").map((item) => item.path),
+    ...expressionReferences(shell, "run", shell.run ?? "").map((item) => ({
+      path: item.path,
+      channel: "direct" as const,
+    })),
     // A script reads an environment binding through the process environment (`$PLAN`,
     // `bash -c "$PLAN"`), which produces no `${{ }}` reference at all.
-    ...shellVariablePaths(workflow, job, shell),
+    ...shellVariablePaths(workflow, job, shell).map((path) => ({
+      path,
+      channel: "indirect" as const,
+    })),
   ];
-  for (const path of candidates) {
+  for (const candidate of candidates) {
     // AF002 is specifically about *agent* output reaching a shell. Untrusted event text
     // interpolated into `run:` is AF001-shaped, not AF002-shaped, so a non-agent label
     // must not be reported here.
-    const provenance = resolveOutputProvenance(workflow, job, shell, path, new Set(), {
+    const provenance = resolveOutputProvenance(workflow, job, shell, candidate.path, new Set(), {
       includeStepEnv: true,
     });
     const reference = provenance?.label === "AGENT_OUTPUT" ? provenance.path : undefined;
@@ -126,6 +139,7 @@ export function agentOutputShellPath(
         label: "AGENT_OUTPUT",
         source: reference,
         sink: `run at line ${shell.range.start.line}`,
+        channel: candidate.channel,
         trace: [
           { label: "AGENT_OUTPUT", description: reference },
           { label: "AGENT_OUTPUT", description: "shell.run", range: shell.range },
