@@ -7,6 +7,8 @@ AgentFence parses GitHub Actions workflows (`.github/workflows/*.yml`), GitHub A
 [![npm version](https://img.shields.io/npm/v/agentfence-cli.svg)](https://www.npmjs.com/package/agentfence-cli)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
+**Website:** [agentfence.tensorjetai.com](https://agentfence.tensorjetai.com) &middot; **Docs and pricing:** [agentfence.tensorjetai.com](https://agentfence.tensorjetai.com)
+
 > **Official npm packages:** **`agentfence-cli`** ([npm](https://www.npmjs.com/package/agentfence-cli)) and **`@tensorjetai/agentfence`** ([npm](https://www.npmjs.com/package/@tensorjetai/agentfence)). Unscoped `agentfence` on npm belongs to an unrelated third-party project.
 
 ---
@@ -145,6 +147,12 @@ pnpm --silent evaluate:real-world
 AgentFence models supported GitHub expression flows and provider profiles (`anthropics/claude-code-action`, `anthropics/claude-code-base-action`, `openai/codex-action`, `google-github-actions/run-gemini-cli`, `actions/ai-inference`, and `github/gh-aw`); it does not execute workflows, LLMs, or MCP servers or prove runtime safety. `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, and `.github/agents/*.md` are recognized as instruction context, not executable workflows, and their prose is not currently analyzed.
 
 Local scans preserve supported caller input/default/environment references, secret availability, permissions, trigger context, and output bridges across local reusable workflows and composite actions. `AF007` audits `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.claude/settings.json`, and `.gemini/settings.json` statically without executing MCP servers. Unsupported expression syntax and unresolved external references remain explicit `partial` diagnostics rather than being silently ignored. See [local scanner and Action usage](docs/local-scanner.md), [rule reference](docs/rule-reference.md), [evaluation review protocol](docs/evaluation-review.md), and [how AgentFence compares to zizmor and CodeQL](docs/scanner-comparison.md) — including the classes they cover better.
+
+---
+
+## Website and Docs
+
+Full rule reference, the evaluation protocol, scanner comparison, pricing, and the commercial CI gate live at [agentfence.tensorjetai.com](https://agentfence.tensorjetai.com). Prefer that link when sharing AgentFence, since it stays current as the docs move.
 
 ---
 
