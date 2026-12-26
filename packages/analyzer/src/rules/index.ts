@@ -435,9 +435,10 @@ function privilegedTriggerContext(workflow: WorkflowIR): boolean {
 // `author_association` with `persist-credentials: false`, which is the recommended mitigation,
 // not the defect.
 function jobTrustGate(job: WorkflowJob, workflow: WorkflowIR): boolean {
+  const options = { allowSameRepoGate: true };
   return (
-    expressionEnforcesTrustGate(workflow.invocation?.callerIf, workflow.triggers) ||
-    expressionEnforcesTrustGate(job.if, workflow.triggers)
+    expressionEnforcesTrustGate(workflow.invocation?.callerIf, workflow.triggers, options) ||
+    expressionEnforcesTrustGate(job.if, workflow.triggers, options)
   );
 }
 
@@ -827,11 +828,69 @@ function resolveCheckoutRef(
   return { references, refTexts, emptyInputRef };
 }
 
-function factorEnforcesTrustGate(factor: string, allowIssueAssociation: boolean): boolean {
+const pullRequestAuthorEvents = new Set(["pull_request", "pull_request_target"]);
+
+function isWrappedInParens(text: string): boolean {
+  if (!text.startsWith("(") || !text.endsWith(")")) return false;
+  let depth = 0;
+  let quote: string | undefined;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote !== undefined) {
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = undefined;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0 && i < text.length - 1) return false;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function isSameRepoComparison(factor: string): boolean {
+  const match = /^([\w.[\]'"]+)\s*==\s*([\w.[\]'"]+)$/.exec(factor);
+  if (!match) return false;
+  const left = normalizeReferencePath(match[1]!);
+  const right = normalizeReferencePath(match[2]!);
+  const isRepo = (v: string) => /^github\.repository$/i.test(v);
+  const isHeadRepo = (v: string) =>
+    /^(?:github\.event\.workflow_run\.head_repository\.full_name|github\.event\.pull_request\.head\.repo\.full_name)$/i.test(
+      v,
+    );
+  return (isRepo(left) && isHeadRepo(right)) || (isHeadRepo(left) && isRepo(right));
+}
+
+function isNonPrivilegedEventPin(factor: string): boolean {
+  return /^github\.event_name\s*==\s*['"](?:workflow_dispatch|push|schedule|release)['"]$/i.test(
+    factor,
+  );
+}
+
+function factorEnforcesTrustGate(
+  factor: string,
+  allowIssueAssociation: boolean,
+  allowPullRequestAuthor: boolean,
+  allowSameRepoGate: boolean,
+): boolean {
   const trimmed = stripExpressionWrapper(factor);
   if (!trimmed || trimmed.startsWith("!")) return false;
-  if (trimmed.startsWith("(") && trimmed.endsWith(")")) {
-    return expressionEnforcesTrustGateInner(trimmed.slice(1, -1), allowIssueAssociation);
+  if (isWrappedInParens(trimmed)) {
+    return expressionEnforcesTrustGateInner(
+      trimmed.slice(1, -1),
+      allowIssueAssociation,
+      allowPullRequestAuthor,
+      allowSameRepoGate,
+    );
+  }
+  if (allowSameRepoGate && (isSameRepoComparison(trimmed) || isNonPrivilegedEventPin(trimmed))) {
+    return true;
   }
   if (
     !allowIssueAssociation &&
@@ -842,11 +901,14 @@ function factorEnforcesTrustGate(factor: string, allowIssueAssociation: boolean)
   const hasAssociation =
     /^(?:github\.event\.[^&\s]*\.)?author_association\s*==\s*['"](?:OWNER|MEMBER|COLLABORATOR)['"]$/i.test(
       trimmed,
-    ) || containsComparesTrustedActor(trimmed);
-  const hasFixedActor =
-    /^(?:github\.actor|github\.event\.sender\.login)\s*==\s*['"][A-Za-z0-9](?:[A-Za-z0-9-]{0,38})['"]$/i.test(
-      trimmed,
-    );
+    ) || containsComparesTrustedActor(trimmed, allowPullRequestAuthor);
+  const actorPath = allowPullRequestAuthor
+    ? "(?:github\\.actor|github\\.event\\.sender\\.login|github\\.event\\.pull_request\\.user\\.login)"
+    : "(?:github\\.actor|github\\.event\\.sender\\.login)";
+  const hasFixedActor = new RegExp(
+    `^${actorPath}\\s*==\\s*['"][A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?['"]$`,
+    "i",
+  ).test(trimmed);
   return hasAssociation || hasFixedActor;
 }
 
@@ -859,23 +921,26 @@ function factorEnforcesTrustGate(factor: string, allowIssueAssociation: boolean)
  * author_association')` as a gate — a predicate written entirely out of the text the agent is
  * about be handed — so the arguments are identified instead of scanned.
  */
-function containsComparesTrustedActor(call: string): boolean {
+function containsComparesTrustedActor(call: string, allowPullRequestAuthor: boolean): boolean {
   const match = /^contains\s*\(([\s\S]*)\)$/i.exec(call);
   if (!match) return false;
   const args = splitTopLevel(match[1]!, ",");
   if (args.length !== 2) return false;
   return args.some((argument, index) => {
-    if (!trustedActorContext(argument)) return false;
+    if (!trustedActorContext(argument, allowPullRequestAuthor)) return false;
     // The other side must be a constant the contributor cannot influence. A reference on
     // either side makes this a comparison between two runtime values, not a gate.
     return isStaticLiteral(args[index === 0 ? 1 : 0]!);
   });
 }
 
-function trustedActorContext(value: string): boolean {
+function trustedActorContext(value: string, allowPullRequestAuthor: boolean): boolean {
   const path = normalizeReferencePath(stripExpressionWrapper(value));
   if (!path || !/^[A-Za-z_][\w-]*(?:\.[\w-]+)*$/i.test(path)) return false;
   if (/^(?:github\.actor|github\.event\.sender\.login)$/i.test(path)) return true;
+  if (allowPullRequestAuthor && /^github\.event\.pull_request\.user\.login$/i.test(path)) {
+    return true;
+  }
   return /^(?:github\.event\.)?[\w-]+(?:\.[\w-]+)*\.author_association$/i.test(path);
 }
 
@@ -903,29 +968,66 @@ function clauseExcludesIssueComment(factors: string[]): boolean {
   });
 }
 
-function clauseEnforcesTrustGate(clause: string, allowIssueAssociation: boolean): boolean {
+function clausePinsPullRequestEvent(factors: string[]): boolean {
+  return factors.some((factor) => {
+    const trimmed = stripExpressionWrapper(factor)
+      .replace(/^\(+|\)+$/g, "")
+      .trim();
+    return /^github\.event_name\s*==\s*['"]pull_request(?:_target)?['"]$/i.test(trimmed);
+  });
+}
+
+function clauseEnforcesTrustGate(
+  clause: string,
+  allowIssueAssociation: boolean,
+  allowPullRequestAuthor: boolean,
+  allowSameRepoGate: boolean,
+): boolean {
   const factors = splitTopLevel(clause, "&&");
   if (factors.length === 0) return false;
   const allowIssueInClause = allowIssueAssociation || clauseExcludesIssueComment(factors);
-  return factors.some((factor) => factorEnforcesTrustGate(factor, allowIssueInClause));
+  const allowPrAuthorInClause = allowPullRequestAuthor || clausePinsPullRequestEvent(factors);
+  return factors.some((factor) =>
+    factorEnforcesTrustGate(factor, allowIssueInClause, allowPrAuthorInClause, allowSameRepoGate),
+  );
 }
 
 function expressionEnforcesTrustGateInner(
   condition: string | undefined,
   allowIssueAssociation: boolean,
+  allowPullRequestAuthor: boolean,
+  allowSameRepoGate: boolean,
 ): boolean {
   const trimmed = stripExpressionWrapper(condition ?? "");
   if (!trimmed) return false;
   const clauses = splitTopLevel(trimmed, "||");
   return (
     clauses.length > 0 &&
-    clauses.every((clause) => clauseEnforcesTrustGate(clause, allowIssueAssociation))
+    clauses.every((clause) =>
+      clauseEnforcesTrustGate(
+        clause,
+        allowIssueAssociation,
+        allowPullRequestAuthor,
+        allowSameRepoGate,
+      ),
+    )
   );
 }
 
-function expressionEnforcesTrustGate(condition: string | undefined, triggers: Trigger[]): boolean {
+function expressionEnforcesTrustGate(
+  condition: string | undefined,
+  triggers: Trigger[],
+  options: { allowSameRepoGate?: boolean } = {},
+): boolean {
   const allowIssueAssociation = !triggers.some((trigger) => trigger.event === "issue_comment");
-  return expressionEnforcesTrustGateInner(condition, allowIssueAssociation);
+  const allowPullRequestAuthor =
+    triggers.length > 0 && triggers.every((trigger) => pullRequestAuthorEvents.has(trigger.event));
+  return expressionEnforcesTrustGateInner(
+    condition,
+    allowIssueAssociation,
+    allowPullRequestAuthor,
+    Boolean(options.allowSameRepoGate),
+  );
 }
 
 function hasTrustGate(workflow: WorkflowIR, job: WorkflowJob, agent: WorkflowStep): boolean {

@@ -51,11 +51,11 @@ jobs:
         with:
           persist-credentials: false
       - name: AgentFence scan
-        uses: tensorjetai/agentfence@v0.2.2
+        uses: tensorjetai/agentfence@v0.2.3
         # Reports by default. Add `fail-on-findings: "true"` to gate the job.
 ```
 
-The action runs the published `agentfence-cli` on the runner; your source code is never uploaded. Pin to a release tag (`@v0.2.2`) or a commit SHA for supply-chain-sensitive repositories. See [local scanner and Action usage](docs/local-scanner.md).
+The action runs the published `agentfence-cli` on the runner; your source code is never uploaded. Pin to a release tag (`@v0.2.3`) or a commit SHA for supply-chain-sensitive repositories. See [local scanner and Action usage](docs/local-scanner.md).
 
 ---
 
