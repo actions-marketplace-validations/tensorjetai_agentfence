@@ -2,6 +2,23 @@
 
 All notable changes to AgentFence are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-27
+
+### Fixed
+
+- Recognize fail-closed same-repository gates (`github.event.workflow_run.head_repository.full_name == github.repository`
+  and `github.event.pull_request.head.repo.full_name == github.repository`, in either operand order)
+  and non-privileged `github.event_name` pins (`workflow_dispatch`, `push`, `schedule`, `release`)
+  when evaluating `AF003` job trust gates, clearing real-world false positives such as
+  `openxla/tokamax`, `ag-grid/ag-grid` (`resolve`), and `RaoFoundation/subtensor`. Kept strictly
+  scoped to `AF003` so `AF004` OR-escape checks remain enforced.
+- Recognize `github.event.pull_request.user.login` equality and `contains(fromJSON('[...]'), ...)`
+  allowlists (including optional `[bot]` suffixes) as trusted actor gates when triggers are
+  strictly `pull_request` / `pull_request_target` (or the clause pins `github.event_name`), clearing
+  false positives on `dyad-sh/dyad` and `ton-blockchain/ton`.
+- Fixed parenthesized-group unwrapping in `factorEnforcesTrustGate` so mismatched outer parens
+  like `(a) && (b)` are never stripped into an invalid inner expression.
+
 ## [0.2.2] - 2026-12-23
 
 ### Changed
